@@ -143,6 +143,7 @@ jobs:
         run: docker images
 
       - name: Save Docker Images
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: |
           docker save \
             enterprise-rag-backend:${{ github.sha }} \
@@ -183,23 +184,97 @@ jobs:
 
     steps:
 
+      # Validate AWS IAM Role ARN
+
+      - name: Validate AWS Role ARN
+        shell: bash
+        env:
+          ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+        run: |
+          if [ -z "$ROLE_ARN" ]; then
+            echo "ERROR: AWS_ROLE_ARN secret is empty"
+            exit 1
+          fi
+
+          if [[ "$ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@/-]+$ ]]; then
+            echo "AWS Role ARN format is valid"
+          else
+            echo "ERROR: AWS Role ARN format is invalid"
+            exit 1
+          fi
+
+
+      # Validate AWS Region
+
+      - name: Validate AWS Region
+        shell: bash
+        run: |
+          if [ "$AWS_REGION" != "ap-south-1" ]; then
+            echo "ERROR: AWS_REGION must be ap-south-1"
+            exit 1
+          fi
+
+          echo "AWS Region is valid"
+
+
+      # Validate ECR Repository Variables
+
+      - name: Validate ECR Repository Variables
+        shell: bash
+        env:
+          BACKEND_REPOSITORY: ${{ vars.ECR_BACKEND_REPOSITORY }}
+          FRONTEND_REPOSITORY: ${{ vars.ECR_FRONTEND_REPOSITORY }}
+          WORKER_REPOSITORY: ${{ vars.ECR_WORKER_REPOSITORY }}
+        run: |
+          if [ -z "$BACKEND_REPOSITORY" ] || \
+             [ -z "$FRONTEND_REPOSITORY" ] || \
+             [ -z "$WORKER_REPOSITORY" ]; then
+            echo "ERROR: ECR repository variables are missing"
+            exit 1
+          fi
+
+          echo "ECR repository variables are valid"
+
+
+      # AWS OIDC Authentication
+
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: EnterpriseRAGDeployment
+          retry-max-attempts: 2
+
+
+      # Verify AWS Authentication
+
+      - name: Verify AWS Authentication
+        run: aws sts get-caller-identity
+
+
+      # Login to AWS ECR
 
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@v2
+
+
+      # Download Docker Images
 
       - name: Download Docker Images
         uses: actions/download-artifact@v4
         with:
           name: docker-images
 
+
+      # Load Docker Images
+
       - name: Load Docker Images
         run: gunzip -c docker-images.tar.gz | docker load
+
+
+      # Push Backend Image
 
       - name: Push Backend Image
         env:
@@ -208,9 +283,14 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker tag enterprise-rag-backend:${{ github.sha }} \
-            $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+            "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
 
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+          echo "Backend image pushed successfully"
+
+
+      # Push Frontend Image
 
       - name: Push Frontend Image
         env:
@@ -219,9 +299,14 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker tag enterprise-rag-frontend:${{ github.sha }} \
-            $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+            "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
 
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+          echo "Frontend image pushed successfully"
+
+
+      # Push Worker Image
 
       - name: Push Worker Image
         env:
@@ -230,9 +315,18 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker tag enterprise-rag-worker:${{ github.sha }} \
-            $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+            "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
 
-          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+          echo "Worker image pushed successfully"
+
+
+      # Remove Temporary Docker Archive
+
+      - name: Cleanup Docker Archive
+        if: always()
+        run: rm -f docker-images.tar.gz
 
 
   # ==============================
@@ -260,6 +354,11 @@ jobs:
           DOCKER_STATUS: ${{ needs.docker-build.result }}
           ECR_STATUS: ${{ needs.push-to-ecr.result }}
         run: |
+          echo "Backend Status: $BACKEND_STATUS"
+          echo "Frontend Status: $FRONTEND_STATUS"
+          echo "Docker Status: $DOCKER_STATUS"
+          echo "ECR Status: $ECR_STATUS"
+
           if [ "$BACKEND_STATUS" != "success" ] || \
              [ "$FRONTEND_STATUS" != "success" ] || \
              [ "$DOCKER_STATUS" != "success" ]; then
@@ -269,14 +368,15 @@ jobs:
 
           if [ "$GITHUB_REF" = "refs/heads/main" ] && \
              [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+
             if [ "$ECR_STATUS" != "success" ]; then
               echo "ECR image push failed"
               exit 1
             fi
+
           fi
 
           echo "Backend validation successful"
           echo "Frontend validation successful"
           echo "Docker images built successfully"
-          echo "ECR status: $ECR_STATUS"
           echo "Pipeline completed successfully"
