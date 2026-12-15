@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: enterprise-rag-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   AWS_REGION: ${{ vars.AWS_REGION }}
 
@@ -359,14 +363,166 @@ jobs:
       - name: Cleanup Docker Archive
         if: always()
         run: rm -f docker-images.tar.gz
+  # ==========================================
+  # Deploy Application to AWS EC2
+  # ==========================================
+
+  deploy-to-ec2:
+    name: Deploy Application to AWS EC2
+
+    runs-on: ubuntu-latest
+
+    needs:
+      - push-to-ecr
+
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+
+    timeout-minutes: 25
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+
+      # Validate EC2 Instance ID
+
+      - name: Validate EC2 Instance ID
+        shell: bash
+        env:
+          EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+        run: |
+          if [[ ! "$EC2_INSTANCE_ID" =~ ^i-[a-f0-9]{8,17}$ ]]; then
+            echo "Error: Invalid EC2 instance ID"
+            exit 1
+          fi
+
+          echo "EC2 instance ID validated successfully"
 
 
-  # ==============================
-  # PIPELINE STATUS
-  # ==============================
+      # AWS Authentication
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          audience: sts.amazonaws.com
+          role-session-name: EnterpriseRAGEC2Deployment
+          retry-max-attempts: 2
+
+
+      # Verify AWS Authentication
+
+      - name: Verify AWS Authentication
+        run: aws sts get-caller-identity
+
+
+      # Deploy Application Using SSM
+
+      - name: Send Deployment Command
+        id: deployment
+        shell: bash
+
+        env:
+          EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          IMAGE_TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+        run: |
+          echo "Deploying image tag: $IMAGE_TAG"
+
+          PARAMETERS=$(jq -nc \
+            --arg command "/bin/bash /opt/enterprise-rag-platform/scripts/deploy.sh $IMAGE_TAG" \
+            '{commands: [$command], executionTimeout: ["1200"]}')
+
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Enterprise RAG Platform Deployment" \
+            --parameters "$PARAMETERS" \
+            --timeout-seconds 120 \
+            --region "$AWS_REGION" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "SSM Command ID: $COMMAND_ID"
+
+          echo "command_id=$COMMAND_ID" >> "$GITHUB_OUTPUT"
+
+
+      # Wait for Deployment Completion
+
+      - name: Wait for EC2 Deployment
+        shell: bash
+
+        env:
+          EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          COMMAND_ID: ${{ steps.deployment.outputs.command_id }}
+
+        run: |
+          echo "Waiting for deployment completion..."
+
+          for i in $(seq 1 120)
+          do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" \
+              --instance-id "$EC2_INSTANCE_ID" \
+              --region "$AWS_REGION" \
+              --query "Status" \
+              --output text 2>/dev/null) || STATUS="Pending"
+
+            echo "Attempt $i - Deployment Status: $STATUS"
+
+            case "$STATUS" in
+
+              Success)
+                echo "Deployment completed successfully"
+                exit 0
+                ;;
+
+              Failed|Cancelled|TimedOut|Cancelling)
+                echo "Deployment failed: $STATUS"
+                exit 1
+                ;;
+
+            esac
+
+            sleep 10
+          done
+
+          echo "Deployment waiting timeout exceeded"
+          exit 1
+
+
+      # Display Deployment Logs
+
+      - name: Display EC2 Deployment Logs
+        if: always() && steps.deployment.outputs.command_id != ''
+        shell: bash
+
+        env:
+          EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          COMMAND_ID: ${{ steps.deployment.outputs.command_id }}
+
+        run: |
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$EC2_INSTANCE_ID" \
+            --region "$AWS_REGION" \
+            --query '{
+              Status: Status,
+              Output: StandardOutputContent,
+              Error: StandardErrorContent
+            }' \
+            --output json
+
+  # ==========================================
+  # Final CI/CD Pipeline Status
+  # ==========================================
 
   pipeline-status:
-    name: Pipeline Status
+    name: Final CI/CD Pipeline Status
+
     runs-on: ubuntu-latest
 
     needs:
@@ -374,41 +530,65 @@ jobs:
       - frontend
       - docker-build
       - push-to-ecr
+      - deploy-to-ec2
 
     if: always()
 
     steps:
 
       - name: Verify Pipeline Status
+
+        shell: bash
+
         env:
           BACKEND_STATUS: ${{ needs.backend.result }}
           FRONTEND_STATUS: ${{ needs.frontend.result }}
           DOCKER_STATUS: ${{ needs.docker-build.result }}
           ECR_STATUS: ${{ needs.push-to-ecr.result }}
-        run: |
-          echo "Backend Status: $BACKEND_STATUS"
-          echo "Frontend Status: $FRONTEND_STATUS"
-          echo "Docker Status: $DOCKER_STATUS"
-          echo "ECR Status: $ECR_STATUS"
+          DEPLOYMENT_STATUS: ${{ needs.deploy-to-ec2.result }}
+          GITHUB_BRANCH: ${{ github.ref }}
+          EVENT_NAME: ${{ github.event_name }}
 
-          if [ "$BACKEND_STATUS" != "success" ] || \
-             [ "$FRONTEND_STATUS" != "success" ] || \
-             [ "$DOCKER_STATUS" != "success" ]; then
-            echo "CI pipeline failed"
+        run: |
+          echo "====================================="
+          echo "Enterprise RAG Platform CI/CD Status"
+          echo "====================================="
+
+          echo "Backend: $BACKEND_STATUS"
+          echo "Frontend: $FRONTEND_STATUS"
+          echo "Docker Build: $DOCKER_STATUS"
+          echo "AWS ECR Push: $ECR_STATUS"
+          echo "EC2 Deployment: $DEPLOYMENT_STATUS"
+
+          if [[ "$BACKEND_STATUS" != "success" ]]; then
+            echo "Backend validation failed"
             exit 1
           fi
 
-          if [ "$GITHUB_REF" = "refs/heads/main" ] && \
-             [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+          if [[ "$FRONTEND_STATUS" != "success" ]]; then
+            echo "Frontend validation failed"
+            exit 1
+          fi
 
-            if [ "$ECR_STATUS" != "success" ]; then
-              echo "ECR image push failed"
+          if [[ "$DOCKER_STATUS" != "success" ]]; then
+            echo "Docker build failed"
+            exit 1
+          fi
+
+          if [[ "$GITHUB_BRANCH" == "refs/heads/main" && "$EVENT_NAME" != "pull_request" ]]; then
+
+            if [[ "$ECR_STATUS" != "success" ]]; then
+              echo "AWS ECR image push failed"
+              exit 1
+            fi
+
+            if [[ "$DEPLOYMENT_STATUS" != "success" ]]; then
+              echo "EC2 deployment failed"
               exit 1
             fi
 
           fi
 
-          echo "Backend validation successful"
-          echo "Frontend validation successful"
-          echo "Docker images built successfully"
-          echo "Pipeline completed successfully"
+          echo "====================================="
+          echo "CI/CD Pipeline Completed Successfully"
+          echo "====================================="
