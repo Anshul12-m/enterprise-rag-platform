@@ -1,0 +1,19 @@
+  prometheus:
+    image: prom/prometheus:v3.5.0
+
+    container_name: rag-prometheus
+
+    ports:
+      - "127.0.0.1:9090:9090"
+
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+
+    depends_on:
+      - backend
+
+    restart: unless-stopped
+
+    networks:
+      - rag-network
