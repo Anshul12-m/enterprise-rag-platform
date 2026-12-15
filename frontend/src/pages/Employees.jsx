@@ -14,7 +14,7 @@ const Employees = () => {
 
     const [employees, setEmployees] = useState([]);
 
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
 
     const [fetching, setFetching] = useState(true);
 
@@ -34,7 +34,6 @@ const Employees = () => {
 
     const fetchEmployees = async () => {
 
-        setFetching(true);
 
         try {
 
@@ -62,12 +61,13 @@ const Employees = () => {
     };
 
 
-    useEffect(() => {
-
+   useEffect(() => {
+    const timer = setTimeout(() => {
         fetchEmployees();
+    }, 0);
 
-    }, []);
-
+    return () => clearTimeout(timer);
+}, [])
 
     const handleChange = (event) => {
 

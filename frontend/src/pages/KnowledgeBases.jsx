@@ -30,7 +30,7 @@ const KnowledgeBases = () => {
 
     const [showForm, setShowForm] = useState(false);
 
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
 
     const [fetching, setFetching] = useState(true);
 
@@ -55,7 +55,6 @@ const KnowledgeBases = () => {
 
     const fetchKnowledgeBases = async () => {
 
-        setFetching(true);
 
         try {
 
@@ -86,10 +85,12 @@ const KnowledgeBases = () => {
 
 
     useEffect(() => {
-
+    const timer = setTimeout(() => {
         fetchKnowledgeBases();
+    }, 0);
 
-    }, []);
+    return () => clearTimeout(timer);
+}, []);
 
 
     const handleChange = (event) => {

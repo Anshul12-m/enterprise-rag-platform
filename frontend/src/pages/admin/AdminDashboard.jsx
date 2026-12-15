@@ -39,7 +39,6 @@ const AdminDashboard = () => {
 
         try {
 
-            setLoading(true);
 
             setError("");
 
@@ -65,12 +64,13 @@ const AdminDashboard = () => {
 
     };
 
-
-    useEffect(() => {
-
+useEffect(() => {
+    const timer = setTimeout(() => {
         fetchOverview();
+    }, 0);
 
-    }, []);
+    return () => clearTimeout(timer);
+}, []);
 
 
     if (loading) {

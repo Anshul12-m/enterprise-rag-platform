@@ -33,7 +33,6 @@ const OrganizationUsage = () => {
 
         try {
 
-            setLoading(true);
 
             setError("");
 
@@ -61,11 +60,13 @@ const OrganizationUsage = () => {
     };
 
 
-    useEffect(() => {
-
+   useEffect(() => {
+    const timer = setTimeout(() => {
         fetchUsage();
+    }, 0);
 
-    }, []);
+    return () => clearTimeout(timer);
+}, []);
 
 
     return (

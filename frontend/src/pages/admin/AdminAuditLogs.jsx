@@ -129,7 +129,7 @@ const AdminAuditLogs = () => {
 
                 }
 
-            } catch (error) {
+            } catch{
 
                 if (!cancelled) {
 

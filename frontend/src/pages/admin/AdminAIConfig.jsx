@@ -122,7 +122,6 @@ const AdminAIConfig = () => {
 
         try {
 
-            setLoading(true);
 
             setError("");
 
@@ -190,14 +189,14 @@ const AdminAIConfig = () => {
 
 
     useEffect(() => {
+    if (!selectedId) return;
 
-        if (selectedId) {
+    const timer = setTimeout(() => {
+        fetchConfig(selectedId);
+    }, 0);
 
-            fetchConfig(selectedId);
-
-        }
-
-    }, [selectedId]);
+    return () => clearTimeout(timer);
+}, [selectedId]);
 
 
     // AI Form Change

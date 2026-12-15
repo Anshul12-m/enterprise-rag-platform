@@ -48,7 +48,6 @@ const AdminOrganizations = () => {
 
         try {
 
-            setLoading(true);
 
             setError("");
 
@@ -74,13 +73,13 @@ const AdminOrganizations = () => {
 
     };
 
-
-    useEffect(() => {
-
+useEffect(() => {
+    const timer = setTimeout(() => {
         fetchOrganizations();
+    }, 0);
 
-    }, []);
-
+    return () => clearTimeout(timer);
+}, []);
 
     // Search and Filter
 

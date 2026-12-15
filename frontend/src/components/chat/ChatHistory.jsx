@@ -98,7 +98,7 @@ const ChatHistory = ({ onNewChat }) => {
 
             toast.success("Conversation renamed");
 
-        } catch (error) {
+        } catch {
 
             toast.error("Failed to rename conversation");
 
@@ -127,7 +127,7 @@ const ChatHistory = ({ onNewChat }) => {
 
             toast.success("Conversation deleted");
 
-        } catch (error) {
+        } catch{
 
             toast.error("Failed to delete conversation");
 

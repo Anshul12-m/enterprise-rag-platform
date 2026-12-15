@@ -43,7 +43,6 @@ const AdminUsers = () => {
 
         try {
 
-            setLoading(true);
 
             setError("");
 
@@ -69,13 +68,13 @@ const AdminUsers = () => {
 
     };
 
-
-    useEffect(() => {
-
+useEffect(() => {
+    const timer = setTimeout(() => {
         fetchUsers();
+    }, 0);
 
-    }, []);
-
+    return () => clearTimeout(timer);
+}, []);
 
     // Search and Filter Users
 

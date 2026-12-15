@@ -99,7 +99,7 @@ const useAuthStore = create((set) => ({
 
             });
 
-        } catch (error) {
+        } catch{
 
             localStorage.removeItem("token");
 

@@ -60,7 +60,7 @@ const Search = () => {
 
                 );
 
-            } catch (error) {
+            } catch {
 
                 toast.error("Failed to load knowledge bases");
 

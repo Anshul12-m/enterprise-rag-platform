@@ -207,7 +207,7 @@ const Analytics = () => {
 
                 }
 
-            } catch (error) {
+            } catch{
 
                 if (!cancelled) {
 

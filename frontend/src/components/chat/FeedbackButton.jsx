@@ -32,7 +32,7 @@ const FeedbackButtons = ({ message }) => {
 
             toast.success("Answer copied");
 
-        } catch (error) {
+        } catch{
 
             toast.error("Failed to copy answer");
 
