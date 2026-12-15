@@ -1,3 +1,4 @@
+const mongoose = require("mongoose");
 const express = require("express");
 const cors = require("cors");
 const multer = require("multer")
@@ -23,6 +24,20 @@ const auditLogRouter = require("./routes/auditLogroutes");
 const aiConfigRouter = require("./routes/aiConfigRoutes");
 const jobRouter = require("./routes/jobRoutes");
 const app = express()
+// Health Check API
+
+app.get("/health", (req, res) => {
+  const databaseConnected = mongoose.connection.readyState === 1;
+
+  return res.status(databaseConnected ? 200 : 503).json({
+    status: databaseConnected ? "healthy" : "unhealthy",
+    service: "enterprise-rag-backend",
+    database: databaseConnected ? "connected" : "disconnected",
+    environment: process.env.NODE_ENV || "development",
+    uptime: Math.floor(process.uptime()),
+    timestamp: new Date().toISOString(),
+  });
+});
 app.use(metricsMiddleware)
 app.use(cors());
 app.use(express.json());
